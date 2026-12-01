@@ -54,7 +54,7 @@
                         :class="{ 'is-active': i === activeIndex }"
                         :style="{ left: `${p.x}%`, top: `${p.y}%`, '--delay': `${(i % 5) * 0.45}s` }"
                         :aria-label="p.title"
-                        :aria-pressed="i === activeIndex"
+                        :aria-pressed="p.direct && p.href ? undefined : i === activeIndex"
                         @click.stop="select(i)"
                     >
                         <span class="ii-pulse" aria-hidden="true"></span>
@@ -105,6 +105,7 @@
 <script setup lang="ts">
 import { computed, defineComponent, h, onBeforeUnmount, ref, resolveComponent, watch } from "vue";
 import { unwrapParagraph } from "~/composables/richtext";
+import { sectionSlug } from "~/utils/sectionAnchor";
 
 type Point = {
     x: number;
@@ -114,6 +115,10 @@ type Point = {
     page?: { url?: string } | null;
     url?: string | null;
     link_label?: string | null;
+    /** Title of a section of the linked page (update 82): the link goes straight to it. */
+    section?: string | null;
+    /** "go": a click on the point opens the link at once, without the text. */
+    on_click?: "text" | "go" | null;
     detail_image?: { url: string; width?: number; height?: number } | null;
 };
 
@@ -155,6 +160,8 @@ const points = computed(() =>
             x: Math.min(100, Math.max(0, Number(p.x))),
             y: Math.min(100, Math.max(0, Number(p.y))),
             href: (p.page?.url || p.url || "").trim(),
+            hash: p.section ? sectionSlug(p.section) : "",
+            direct: p.on_click === "go",
         })),
 );
 
@@ -163,7 +170,28 @@ const active = computed(() => (activeIndex.value === null ? null : points.value[
 
 function select(i: number) {
     if (pickMode.value) return;
+    const p = points.value[i];
+    // "Vai direttamente": straight to the linked page / section.
+    if (p?.direct && p.href) {
+        followLink(p.href, p.hash);
+        return;
+    }
     activeIndex.value = activeIndex.value === i ? null : i;
+}
+
+// Site pages: in place (with "#section" when set). Other sites: a new tab.
+function internalTarget(href: string, hash: string) {
+    const [path, ownHash = ""] = href.split("#");
+    const finalHash = hash || ownHash;
+    return { path: localePath(path || "/"), hash: finalHash ? `#${finalHash}` : "" };
+}
+
+function followLink(href: string, hash: string) {
+    if (href.startsWith("/")) {
+        navigateTo(internalTarget(href, hash));
+    } else if (typeof window !== "undefined") {
+        window.open(hash && !href.includes("#") ? `${href}#${hash}` : href, "_blank", "noopener");
+    }
 }
 
 function close() {
@@ -241,14 +269,16 @@ function hasText(html?: string | null): boolean {
 
 // "Scopri di più": site pages open in place, other sites in a new tab.
 const LinkOut = defineComponent({
-    props: { point: { type: Object as () => Point & { href: string }, required: true } },
+    props: { point: { type: Object as () => Point & { href: string; hash: string }, required: true } },
     setup(p) {
         const NuxtLink = resolveComponent("NuxtLink");
         return () => {
             const label = (p.point.link_label || labels.value.more) + " →";
             const href = p.point.href;
-            if (href.startsWith("/")) return h(NuxtLink as any, { to: localePath(href) }, () => label);
-            return h("a", { href, target: "_blank", rel: "noopener" }, label);
+            const hash = p.point.hash;
+            if (href.startsWith("/")) return h(NuxtLink as any, { to: internalTarget(href, hash) }, () => label);
+            const external = hash && !href.includes("#") ? `${href}#${hash}` : href;
+            return h("a", { href: external, target: "_blank", rel: "noopener" }, label);
         };
     },
 });
